@@ -10,7 +10,7 @@ import java.util.*;
 
 public class MultiWordAnagramFinder {
 
-    private SingleWordAnagramFinder swf;
+    private SingleWordAnagramFinder_v2 swf;
 
     public static void main(String[] args){
         
@@ -27,7 +27,7 @@ public class MultiWordAnagramFinder {
     }
     
     public MultiWordAnagramFinder(){
-        this.swf = new SingleWordAnagramFinder();
+        this.swf = new SingleWordAnagramFinder_v2();
     }
 
     protected void findAnagrams(String words){
