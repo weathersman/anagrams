@@ -31,12 +31,13 @@ import java.util.TreeSet;
 
 public class PhraseAnagramFinder {
 
-    public static final int DEFAULT_MIN_WORD_LENGTH = 2;
+    public static final int DEFAULT_MIN_WORD_LENGTH = 4;
     public static final int DEFAULT_RESULT_LIMIT = 100;
+    public static final String DEFAULT_REQUIRED_WORD = "";
     public static final int UNLIMITED_RESULTS = 0;
 
     private static final String WORDFILE = "words.txt";
-    private static final String DEFAULT_SAMPLE = "angle dogs";
+    private static final String DEFAULT_SAMPLE = "angel dogs elbow smile";
     private static final int MAX_DEAD_STATES = 500_000;
 
     private final SingleWordAnagramFinder_v2 singleWordFinder;
@@ -65,10 +66,33 @@ public class PhraseAnagramFinder {
             totalLetters += w.length();
         }
 
+        Map<String, List<String>> perWord = solver.findPerWordAnagrams(options.inputPhrase);
+        SearchOutcome outcome = solver.solveInternal(
+                options.inputPhrase,
+                options.requiredWords,
+                options.minWordLength,
+                options.maxWords,
+                options.resultLimit,
+                options.grouped
+        );
+
         System.out.println("Input: \"" + options.inputPhrase + "\" (" + totalLetters + " letters)");
+        if (!options.requiredWords.isEmpty()) {
+            int reqLetters = 0;
+            for (String rw : options.requiredWords) {
+                reqLetters += rw.length();
+            }
+            String reqJoined = String.join(" ", options.requiredWords);
+            if (outcome.requiredSatisfied) {
+                System.out.println("Required: \"" + reqJoined + "\" (" + reqLetters + " letters, "
+                        + (totalLetters - reqLetters) + " remaining)");
+            } else {
+                System.out.println("Required: \"" + reqJoined + "\" (" + reqLetters
+                        + " letters - cannot be formed from input letters)");
+            }
+        }
         System.out.println();
 
-        Map<String, List<String>> perWord = solver.findPerWordAnagrams(options.inputPhrase);
         System.out.println("Per-word anagrams:");
         if (perWord.isEmpty()) {
             System.out.println("  (none)");
@@ -79,18 +103,15 @@ public class PhraseAnagramFinder {
         }
         System.out.println();
 
-        SearchOutcome outcome = solver.solveInternal(
-                options.inputPhrase,
-                options.minWordLength,
-                options.maxWords,
-                options.resultLimit,
-                options.grouped
-        );
-
         String modeLabel = options.grouped ? "Cross-word grouped phrase anagrams" : "Cross-word phrase anagrams";
-        String countNote = outcome.limitReached
-                ? "showing " + outcome.results.size() + ", limit reached"
-                : outcome.results.size() + " found";
+        String countNote;
+        if (!outcome.requiredSatisfied) {
+            countNote = "0 found, required word(s) cannot be formed from input";
+        } else if (outcome.limitReached) {
+            countNote = "showing " + outcome.results.size() + ", limit reached";
+        } else {
+            countNote = outcome.results.size() + " found";
+        }
         System.out.println(modeLabel + " (" + countNote + "):");
         if (outcome.results.isEmpty()) {
             System.out.println("  (none)");
@@ -129,10 +150,20 @@ public class PhraseAnagramFinder {
 
     /**
      * Finds expanded cross-word phrase anagrams using default settings
-     * ({@code minWordLength = 2}, unrestricted word count, {@code resultLimit = 100}).
+     * ({@code DEFAULT_REQUIRED_WORD}, {@code minWordLength = 2}, unrestricted word count,
+     * {@code resultLimit = 100}).
      */
     public List<String> findPhraseAnagrams(String input) {
-        return findPhraseAnagrams(input, DEFAULT_MIN_WORD_LENGTH, 0, DEFAULT_RESULT_LIMIT);
+        return findPhraseAnagrams(input, DEFAULT_REQUIRED_WORD, DEFAULT_MIN_WORD_LENGTH, 0, DEFAULT_RESULT_LIMIT);
+    }
+
+    /**
+     * Finds expanded phrase anagrams where {@code required} word(s) are locked in first
+     * and their letters are subtracted from {@code input} before solving the remainder
+     * (empty or blank {@code required} is ignored).
+     */
+    public List<String> findPhraseAnagrams(String input, String required) {
+        return findPhraseAnagrams(input, required, DEFAULT_MIN_WORD_LENGTH, 0, DEFAULT_RESULT_LIMIT);
     }
 
     /**
@@ -145,15 +176,38 @@ public class PhraseAnagramFinder {
      * @param resultLimit   maximum phrases to return ({@code 0} means unlimited)
      */
     public List<String> findPhraseAnagrams(String input, int minWordLength, int maxWords, int resultLimit) {
-        return solveInternal(input, minWordLength, maxWords, resultLimit, false).results;
+        return solveInternal(
+                input, Collections.<String>emptyList(), minWordLength, maxWords, resultLimit, false).results;
+    }
+
+    /**
+     * Finds expanded phrase anagrams where {@code required} word(s) are locked in first
+     * and their letters are subtracted from {@code input} before solving the remainder
+     * (empty or blank {@code required} is ignored).
+     */
+    public List<String> findPhraseAnagrams(
+            String input, String required, int minWordLength, int maxWords, int resultLimit) {
+        return solveInternal(
+                input, parseRequiredArg(required), minWordLength, maxWords, resultLimit, false).results;
     }
 
     /**
      * Finds compact grouped cross-word phrase anagrams (e.g. {@code [word1, word2] + [word3]})
-     * using default settings ({@code minWordLength = 2}, unrestricted word count, {@code resultLimit = 100}).
+     * using default settings ({@code DEFAULT_REQUIRED_WORD}, {@code minWordLength = 2},
+     * unrestricted word count, {@code resultLimit = 100}).
      */
     public List<String> findGroupedPhraseAnagrams(String input) {
-        return findGroupedPhraseAnagrams(input, DEFAULT_MIN_WORD_LENGTH, 0, DEFAULT_RESULT_LIMIT);
+        return findGroupedPhraseAnagrams(
+                input, DEFAULT_REQUIRED_WORD, DEFAULT_MIN_WORD_LENGTH, 0, DEFAULT_RESULT_LIMIT);
+    }
+
+    /**
+     * Finds compact grouped phrase anagrams where {@code required} word(s) are locked in first
+     * and their letters are subtracted from {@code input} before solving the remainder
+     * (empty or blank {@code required} is ignored).
+     */
+    public List<String> findGroupedPhraseAnagrams(String input, String required) {
+        return findGroupedPhraseAnagrams(input, required, DEFAULT_MIN_WORD_LENGTH, 0, DEFAULT_RESULT_LIMIT);
     }
 
     /**
@@ -161,11 +215,24 @@ public class PhraseAnagramFinder {
      * excluding any WordGroup multiset equal to the unmixed input words.
      */
     public List<String> findGroupedPhraseAnagrams(String input, int minWordLength, int maxWords, int resultLimit) {
-        return solveInternal(input, minWordLength, maxWords, resultLimit, true).results;
+        return solveInternal(
+                input, Collections.<String>emptyList(), minWordLength, maxWords, resultLimit, true).results;
+    }
+
+    /**
+     * Finds compact grouped phrase anagrams where {@code required} word(s) are locked in first
+     * and their letters are subtracted from {@code input} before solving the remainder
+     * (empty or blank {@code required} is ignored).
+     */
+    public List<String> findGroupedPhraseAnagrams(
+            String input, String required, int minWordLength, int maxWords, int resultLimit) {
+        return solveInternal(
+                input, parseRequiredArg(required), minWordLength, maxWords, resultLimit, true).results;
     }
 
     private SearchOutcome solveInternal(
             String input,
+            List<String> requiredWords,
             int minWordLength,
             int maxWords,
             int resultLimit,
@@ -177,9 +244,13 @@ public class PhraseAnagramFinder {
             throw new IllegalArgumentException("resultLimit must be >= 0");
         }
 
+        List<String> reqWords = (requiredWords == null)
+                ? Collections.<String>emptyList()
+                : requiredWords;
+
         List<String> inputWords = tokenizeAlphaWords(input);
         if (inputWords.isEmpty()) {
-            return new SearchOutcome(Collections.<String>emptyList(), false);
+            return new SearchOutcome(Collections.<String>emptyList(), false, reqWords.isEmpty());
         }
 
         StringBuilder pooledBuilder = new StringBuilder();
@@ -189,9 +260,48 @@ public class PhraseAnagramFinder {
             inputInventories.add(LetterInventory.fromWord(w));
         }
 
-        LetterInventory target = LetterInventory.fromWord(pooledBuilder.toString());
+        LetterInventory pooledTarget = LetterInventory.fromWord(pooledBuilder.toString());
+        String requiredPrefix = buildRequiredPrefix(reqWords, grouped);
+        int effectiveRequestMaxWords = maxWords;
+        final LetterInventory target;
+
+        if (!reqWords.isEmpty()) {
+            StringBuilder reqBuilder = new StringBuilder();
+            for (String rw : reqWords) {
+                reqBuilder.append(rw);
+            }
+            if (reqBuilder.length() > pooledTarget.length) {
+                return new SearchOutcome(Collections.<String>emptyList(), false, false);
+            }
+            LetterInventory requiredInv = LetterInventory.fromWord(reqBuilder.toString());
+            if (!pooledTarget.contains(requiredInv)) {
+                return new SearchOutcome(Collections.<String>emptyList(), false, false);
+            }
+
+            int requiredCount = reqWords.size();
+            if (maxWords > 0 && maxWords < requiredCount) {
+                return new SearchOutcome(Collections.<String>emptyList(), false, true);
+            }
+
+            target = pooledTarget.subtract(requiredInv);
+            if (target.length == 0) {
+                List<String> singleMatch = Collections.singletonList(requiredPrefix);
+                boolean hitLimit = resultLimit > 0 && singleMatch.size() >= resultLimit;
+                return new SearchOutcome(singleMatch, hitLimit, true);
+            }
+
+            if (maxWords > 0) {
+                effectiveRequestMaxWords = maxWords - requiredCount;
+                if (effectiveRequestMaxWords <= 0) {
+                    return new SearchOutcome(Collections.<String>emptyList(), false, true);
+                }
+            }
+        } else {
+            target = pooledTarget;
+        }
+
         if (target.length < minWordLength) {
-            return new SearchOutcome(Collections.<String>emptyList(), false);
+            return new SearchOutcome(Collections.<String>emptyList(), false, true);
         }
 
         // Step 1: Filter dictionary WordGroups against pooled target inventory and build exactLookup.
@@ -220,7 +330,7 @@ public class PhraseAnagramFinder {
         }
 
         if (candidates.isEmpty()) {
-            return new SearchOutcome(Collections.<String>emptyList(), false);
+            return new SearchOutcome(Collections.<String>emptyList(), false, true);
         }
 
         // Step 2: Rank distinct target letters rarest-first (0 .. K-1).
@@ -231,7 +341,7 @@ public class PhraseAnagramFinder {
             if (target.counts[c] > 0) {
                 if (letterGroupFreq[c] == 0) {
                     // At least one letter in target appears in zero candidate words: exact cover impossible.
-                    return new SearchOutcome(Collections.<String>emptyList(), false);
+                    return new SearchOutcome(Collections.<String>emptyList(), false, true);
                 }
                 presentLetters[pos++] = c;
             }
@@ -301,12 +411,16 @@ public class PhraseAnagramFinder {
             }
         }
 
-        // Build canonical WordGroup tuple of the unmixed input words (if every input word maps to a WordGroup).
-        WordGroup[] excludedInputTuple = buildExcludedInputTuple(inputInventories, exactLookup);
+        // Build canonical WordGroup tuple of the unmixed input words when no --required word is locked in.
+        WordGroup[] excludedInputTuple = reqWords.isEmpty()
+                ? buildExcludedInputTuple(inputInventories, exactLookup)
+                : null;
 
         // Step 4: Iterative deepening k = 1 .. effectiveMaxWords with an explicit SearchFrame[] stack.
         int maxPossibleWords = target.length / minWordLength;
-        int effectiveMaxWords = (maxWords > 0) ? Math.min(maxWords, maxPossibleWords) : maxPossibleWords;
+        int effectiveMaxWords = (effectiveRequestMaxWords > 0)
+                ? Math.min(effectiveRequestMaxWords, maxPossibleWords)
+                : maxPossibleWords;
 
         List<String> output = new ArrayList<>();
         Set<DeadStateKey> deadStates = new HashSet<>();
@@ -327,7 +441,8 @@ public class PhraseAnagramFinder {
                     totalRawExactCovers++;
                     WordGroup[] chosen = new WordGroup[]{single};
                     if (!matchesExcludedInput(chosen, excludedInputTuple)) {
-                        limitReached = emitSolution(chosen, grouped, resultLimit, output, bucketOrder);
+                        limitReached = emitSolution(
+                                chosen, requiredPrefix, grouped, resultLimit, output, bucketOrder);
                     }
                 }
                 continue;
@@ -393,7 +508,8 @@ public class PhraseAnagramFinder {
                             chosen[sp + 1] = last;
                             totalRawExactCovers++;
                             if (!matchesExcludedInput(chosen, excludedInputTuple)) {
-                                limitReached = emitSolution(chosen, grouped, resultLimit, output, bucketOrder);
+                                limitReached = emitSolution(
+                                        chosen, requiredPrefix, grouped, resultLimit, output, bucketOrder);
                                 if (limitReached) {
                                     break;
                                 }
@@ -446,7 +562,24 @@ public class PhraseAnagramFinder {
             }
         }
 
-        return new SearchOutcome(output, limitReached);
+        return new SearchOutcome(output, limitReached, true);
+    }
+
+    private static String buildRequiredPrefix(List<String> requiredWords, boolean grouped) {
+        if (requiredWords == null || requiredWords.isEmpty()) {
+            return "";
+        }
+        if (!grouped) {
+            return String.join(" ", requiredWords);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < requiredWords.size(); i++) {
+            if (i > 0) {
+                sb.append(" + ");
+            }
+            sb.append('[').append(requiredWords.get(i)).append(']');
+        }
+        return sb.toString();
     }
 
     private static WordGroup[] buildExcludedInputTuple(
@@ -494,6 +627,7 @@ public class PhraseAnagramFinder {
      */
     private static boolean emitSolution(
             WordGroup[] chosen,
+            String requiredPrefix,
             boolean grouped,
             int resultLimit,
             List<String> output,
@@ -503,6 +637,9 @@ public class PhraseAnagramFinder {
 
         if (grouped) {
             StringBuilder sb = new StringBuilder();
+            if (!requiredPrefix.isEmpty()) {
+                sb.append(requiredPrefix).append(" + ");
+            }
             for (int i = 0; i < displayGroups.length; i++) {
                 if (i > 0) {
                     sb.append(" + ");
@@ -521,6 +658,9 @@ public class PhraseAnagramFinder {
 
         while (true) {
             phraseBuilder.setLength(0);
+            if (!requiredPrefix.isEmpty()) {
+                phraseBuilder.append(requiredPrefix).append(' ');
+            }
             for (int i = 0; i < k; i++) {
                 if (i > 0) {
                     phraseBuilder.append(' ');
@@ -666,9 +806,11 @@ public class PhraseAnagramFinder {
     private static CliOptions parseArgs(String[] args) {
         boolean grouped = false;
         boolean help = false;
+        boolean hasExplicitRequired = false;
         int limit = DEFAULT_RESULT_LIMIT;
         int minLen = DEFAULT_MIN_WORD_LENGTH;
         int maxWords = 0;
+        List<String> requiredWords = new ArrayList<>();
         List<String> positional = new ArrayList<>();
 
         for (int i = 0; i < args.length; i++) {
@@ -677,6 +819,25 @@ public class PhraseAnagramFinder {
                 help = true;
             } else if ("--grouped".equals(arg)) {
                 grouped = true;
+            } else if ("--required".equals(arg)) {
+                if (i + 1 >= args.length) {
+                    throw new IllegalArgumentException("Missing value for --required");
+                }
+                hasExplicitRequired = true;
+                List<String> parsed = parseRequiredArg(args[++i]);
+                if (parsed.isEmpty()) {
+                    requiredWords.clear();
+                } else {
+                    requiredWords.addAll(parsed);
+                }
+            } else if (arg.startsWith("--required=")) {
+                hasExplicitRequired = true;
+                List<String> parsed = parseRequiredArg(arg.substring("--required=".length()));
+                if (parsed.isEmpty()) {
+                    requiredWords.clear();
+                } else {
+                    requiredWords.addAll(parsed);
+                }
             } else if ("--limit".equals(arg)) {
                 if (i + 1 >= args.length) {
                     throw new IllegalArgumentException("Missing value for --limit");
@@ -705,8 +866,41 @@ public class PhraseAnagramFinder {
             }
         }
 
+        if (!hasExplicitRequired) {
+            requiredWords.addAll(parseRequiredArg(DEFAULT_REQUIRED_WORD));
+        }
+
         String inputPhrase = positional.isEmpty() ? DEFAULT_SAMPLE : String.join(" ", positional);
-        return new CliOptions(inputPhrase, grouped, limit, minLen, maxWords, help);
+        return new CliOptions(
+                inputPhrase,
+                Collections.unmodifiableList(requiredWords),
+                grouped,
+                limit,
+                minLen,
+                maxWords,
+                help
+        );
+    }
+
+    private static List<String> parseRequiredArg(String raw) {
+        if (raw == null) {
+            return Collections.emptyList();
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String[] tokens = trimmed.split("\\s+");
+        List<String> result = new ArrayList<>(tokens.length);
+        for (String token : tokens) {
+            String lower = token.toLowerCase(Locale.ROOT);
+            if (!isLowerAlpha(lower)) {
+                throw new IllegalArgumentException(
+                        "Invalid --required word (must contain only letters a-z): " + token);
+            }
+            result.add(lower);
+        }
+        return result;
     }
 
     private static int parseNonNegativeInt(String raw, String flag) {
@@ -736,6 +930,8 @@ public class PhraseAnagramFinder {
     private static void printUsage() {
         System.out.println("Usage: java PhraseAnagramFinder [options] [words...]");
         System.out.println("Options:");
+        System.out.println(
+                "  --required <word> Lock in word(s) first and solve remaining letters (default: \"\", ignored)");
         System.out.println("  --grouped         Output compact [word1, word2] + [word3] groups");
         System.out.println("  --limit <n>       Maximum results to emit (0 = unlimited, default: 100)");
         System.out.println("  --min-len <n>     Minimum word length in phrase anagrams (default: 2)");
@@ -932,15 +1128,18 @@ public class PhraseAnagramFinder {
     private static final class SearchOutcome {
         final List<String> results;
         final boolean limitReached;
+        final boolean requiredSatisfied;
 
-        SearchOutcome(List<String> results, boolean limitReached) {
+        SearchOutcome(List<String> results, boolean limitReached, boolean requiredSatisfied) {
             this.results = results;
             this.limitReached = limitReached;
+            this.requiredSatisfied = requiredSatisfied;
         }
     }
 
     private static final class CliOptions {
         final String inputPhrase;
+        final List<String> requiredWords;
         final boolean grouped;
         final int resultLimit;
         final int minWordLength;
@@ -949,12 +1148,14 @@ public class PhraseAnagramFinder {
 
         CliOptions(
                 String inputPhrase,
+                List<String> requiredWords,
                 boolean grouped,
                 int resultLimit,
                 int minWordLength,
                 int maxWords,
                 boolean help) {
             this.inputPhrase = inputPhrase;
+            this.requiredWords = requiredWords;
             this.grouped = grouped;
             this.resultLimit = resultLimit;
             this.minWordLength = minWordLength;
